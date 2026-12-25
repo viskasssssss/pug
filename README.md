@@ -6,7 +6,7 @@ The initial goal is deliberately small: train a compact decoder-only Transformer
 that can complete code in C++, Rust, and Python. The first model is a base
 completion model, not an instruction-following assistant.
 
-## Planned model
+## Model
 
 | Setting | Value |
 | --- | ---: |
@@ -36,20 +36,34 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
-The current milestone establishes the project foundation and model
-configuration. Tokenization, model implementation, dataset preparation,
-training, and inference will be added incrementally.
+## Model usage
 
+```python
+import torch
+
+from pug import ModelConfig, PugModel
+
+config = ModelConfig.from_yaml("configs/pug_15m.yaml")
+model = PugModel(config)
+
+input_ids = torch.randint(0, config.vocab_size, (1, 32))
+logits, loss = model(input_ids, targets=input_ids)
+
+print(logits.shape)
+print(loss)
+```
+
+The model returns `(logits, loss)`. When targets are omitted, loss is
+`None`. Inputs and targets are integer token-ID tensors with shape
+`(batch, sequence)`.
 
 ## Preparing a token dataset
 
-The data pipeline can discover supported source files, skip common generated or
-vendor directories, ignore binary/non-UTF-8 files, and pack token IDs into a
+The data pipeline discovers supported source files, skips common generated or
+vendor directories, ignores binary/non-UTF-8 files, and packs token IDs into a
 memory-mapped `uint16` stream. Each source file receives an EOS boundary.
 
 ```python
-from pathlib import Path
-
 from pug import PugTokenizer
 from pug.data import build_token_dataset, iter_code_files
 
