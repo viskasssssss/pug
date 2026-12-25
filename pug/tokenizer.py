@@ -54,6 +54,10 @@ class PugTokenizer:
         """Train a byte-level BPE tokenizer from source-text samples."""
         if vocab_size <= len(special_tokens):
             raise ValueError("vocab_size must be greater than the number of special tokens")
+        if UNK_TOKEN not in special_tokens:
+            raise ValueError(f"special_tokens must include the unknown token {UNK_TOKEN!r}")
+        if len(set(special_tokens)) != len(special_tokens):
+            raise ValueError("special_tokens must not contain duplicates")
         if min_frequency <= 0:
             raise ValueError("min_frequency must be greater than zero")
 

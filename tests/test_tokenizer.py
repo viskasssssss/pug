@@ -80,3 +80,19 @@ def test_invalid_min_frequency() -> None:
             min_frequency=0,
             show_progress=False,
         )
+
+
+def test_training_requires_unknown_special_token() -> None:
+    with pytest.raises(ValueError, match="unknown token"):
+        PugTokenizer.train_from_iterator(
+            SAMPLES, vocab_size=300, special_tokens=(PAD_TOKEN,),
+            show_progress=False,
+        )
+
+
+def test_training_rejects_duplicate_special_tokens() -> None:
+    with pytest.raises(ValueError, match="duplicates"):
+        PugTokenizer.train_from_iterator(
+            SAMPLES, vocab_size=300, special_tokens=(UNK_TOKEN, UNK_TOKEN),
+            show_progress=False,
+        )

@@ -103,6 +103,29 @@ def _build_parser() -> argparse.ArgumentParser:
     evaluate_parser.add_argument("--num-workers", type=int, default=0)
     _add_device_argument(evaluate_parser)
 
+    collect_parser = subparsers.add_parser(
+        "collect", help="Collect GitHub repositories with approved licenses"
+    )
+    collect_parser.add_argument("--repositories", required=True, help="Text file: one owner/repository per line")
+    collect_parser.add_argument("--output", default="data/raw")
+    collect_parser.add_argument("--max-repository-size-mb", type=int, default=100)
+    collect_parser.add_argument(
+        "--allowed-licenses", nargs="+",
+        default=["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+                 "0BSD", "Zlib", "BSL-1.0", "CC0-1.0", "Unlicense"],
+    )
+
+    tokenizer_parser = subparsers.add_parser(
+        "tokenizer-train", help="Train the byte-level BPE tokenizer"
+    )
+    tokenizer_parser.add_argument("--repositories", nargs="+", required=True,
+                                  help="Training repository roots only")
+    tokenizer_parser.add_argument("--output", default="artifacts/tokenizer.json")
+    tokenizer_parser.add_argument("--vocab-size", type=int, default=16384)
+    tokenizer_parser.add_argument("--min-frequency", type=int, default=2)
+    tokenizer_parser.add_argument("--max-file-size", type=int, default=1_000_000)
+    tokenizer_parser.add_argument("--no-progress", action="store_true")
+
     info_parser = subparsers.add_parser("info", help="Show model and checkpoint information")
     info_parser.add_argument("--model-config", default="configs/pug_15m.yaml")
     info_parser.add_argument("--checkpoint", help="Optional checkpoint to inspect")
@@ -249,6 +272,51 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collect(args: argparse.Namespace) -> int:
+    import os
+    from pug.corpus import collect_repositories
+
+    if args.max_repository_size_mb <= 0:
+        raise ValueError("--max-repository-size-mb must be greater than zero")
+    repository_file = Path(args.repositories)
+    repositories = [
+        line.strip() for line in repository_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not repositories:
+        raise ValueError("Repository list is empty")
+    results = collect_repositories(
+        repositories, args.output, allowed_licenses=args.allowed_licenses,
+        max_repository_size_kb=args.max_repository_size_mb * 1024,
+        token=os.environ.get("GITHUB_TOKEN"),
+    )
+    for result in results:
+        license_label = result.license or "no license"
+        message = f" — {result.message}" if result.message else ""
+        print(f"{result.status:>8}  {result.repository} [{license_label}]{message}")
+    print(f"Manifest: {Path(args.output) / 'collection-manifest.json'}")
+    return 1 if any(result.status == "error" for result in results) else 0
+
+
+def _train_tokenizer(args: argparse.Namespace) -> int:
+    from pug.data import iter_code_files, iter_code_texts, iter_unique_code_files
+
+    if args.max_file_size <= 0:
+        raise ValueError("--max-file-size must be greater than zero")
+    paths = iter_unique_code_files(iter_code_files(
+        args.repositories, max_file_size=args.max_file_size
+    ))
+    texts = iter_code_texts(paths, max_file_size=args.max_file_size)
+    tokenizer = PugTokenizer.train_from_iterator(
+        texts, vocab_size=args.vocab_size, min_frequency=args.min_frequency,
+        show_progress=not args.no_progress,
+    )
+    tokenizer.save(args.output)
+    print(f"Saved tokenizer: {args.output}")
+    print(f"Vocabulary size: {tokenizer.vocab_size:,}")
+    return 0
+
+
 def _info(args: argparse.Namespace) -> int:
     config = ModelConfig.from_yaml(args.model_config)
     print(f"Model: {config.name}")
@@ -284,6 +352,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _split(args)
         if args.command == "evaluate":
             return _evaluate(args)
+        if args.command == "collect":
+            return _collect(args)
+        if args.command == "tokenizer-train":
+            return _train_tokenizer(args)
         if args.command == "info":
             return _info(args)
     except (OSError, RuntimeError, ValueError) as error:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
+import hashlib
 import os
 
 import numpy as np
@@ -75,6 +76,23 @@ def iter_code_files(
                 continue
         except OSError:
             continue
+        yield path
+
+
+def iter_unique_code_files(paths: Iterable[str | Path]) -> Iterator[Path]:
+    """Yield the first occurrence of each distinct source file by SHA-256."""
+    seen: set[bytes] = set()
+    for path_value in paths:
+        path = Path(path_value)
+        try:
+            if path.is_symlink():
+                continue
+            digest = hashlib.sha256(path.read_bytes()).digest()
+        except OSError:
+            continue
+        if digest in seen:
+            continue
+        seen.add(digest)
         yield path
 
 

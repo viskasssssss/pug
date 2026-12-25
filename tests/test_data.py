@@ -8,7 +8,21 @@ from pug.data import (
     build_token_dataset,
     iter_code_files,
     iter_code_texts,
+    iter_unique_code_files,
 )
+
+def test_iter_unique_code_files_deduplicates_by_content(tmp_path: Path) -> None:
+    first = tmp_path / "first.cpp"
+    duplicate = tmp_path / "copy.cpp"
+    different = tmp_path / "different.rs"
+    first.write_text("int main() {}", encoding="utf-8")
+    duplicate.write_text("int main() {}", encoding="utf-8")
+    different.write_text("fn main() {}", encoding="utf-8")
+
+    unique = list(iter_unique_code_files([first, duplicate, different]))
+
+    assert unique == [first, different]
+
 from pug.tokenizer import PugTokenizer
 
 

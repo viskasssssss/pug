@@ -38,6 +38,38 @@ pytest
 
 Installing the package also registers the `pug` command.
 
+## Collecting a code corpus
+
+Prepare a plain-text file containing one public GitHub repository per line
+(`owner/repository`). Lines beginning with `#` are ignored:
+
+```text
+# Curated repositories
+owner/cpp-project
+owner/rust-project
+owner/python-project
+```
+
+Collect only repositories whose GitHub metadata reports an explicitly
+allowlisted SPDX license. The default allowlist is permissive (MIT,
+Apache-2.0, BSD, ISC, Zlib, and a few equivalent licenses); repositories
+without a recognized license, archived/disabled repositories, and repositories
+over the size limit are skipped. The collector does not infer a license from
+repository contents. It performs shallow Git clones and writes a
+`collection-manifest.json` with each result.
+
+```bash
+pug collect --repositories data/repositories.txt --output data/raw
+```
+
+The GitHub API allows unauthenticated requests with a lower rate limit. Set
+`GITHUB_TOKEN` in the environment to use an existing token and increase the
+available rate limit. The token is never written to the manifest.
+
+The allowlist is a conservative project policy, not legal advice. Review each
+repository and its files before using the code. A repository-level license
+does not guarantee that every file or dependency has the same license.
+
 ## Repository-level dataset splitting
 
 Split whole repository roots instead of individual files. This keeps files from
@@ -78,6 +110,23 @@ for split_name, repositories in manifest.items():
     )
     print(split_name, len(dataset), "blocks")
 ```
+
+## Training the tokenizer
+
+After splitting repositories, train the tokenizer using only the training
+repositories. Do not pass validation or test roots:
+
+```bash
+pug tokenizer-train \
+  --repositories data/raw/owner__cpp-project data/raw/owner__rust-project \
+  --output artifacts/tokenizer.json \
+  --vocab-size 16384
+```
+
+Files are filtered by supported source extensions, maximum size, UTF-8
+validity, and exact-content SHA-256 deduplication before BPE training. The
+tokenizer training iterator streams source files instead of loading the full
+corpus into memory.
 
 ## CLI
 
