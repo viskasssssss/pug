@@ -125,3 +125,121 @@ def test_invalid_sequence_length(tmp_path: Path) -> None:
     token_file.write_bytes(b"")
     with pytest.raises(ValueError, match="sequence_length"):
         TokenBlockDataset(token_file, sequence_length=0)
+
+
+
+def test_prepare_token_datasets_creates_all_partitions_and_manifest(
+    tokenizer: PugTokenizer, tmp_path: Path
+) -> None:
+    import json
+    from pug.data import prepare_token_datasets
+
+    train = tmp_path / "repos" / "train"
+    validation = tmp_path / "repos" / "validation"
+    test = tmp_path / "repos" / "test"
+    for root in (train, validation, test):
+        root.mkdir(parents=True)
+    (train / "main.cpp").write_text("int main() { return 0; }", encoding="utf-8")
+    (validation / "lib.rs").write_text("pub fn answer() -> i32 { 42 }", encoding="utf-8")
+    (test / "script.py").write_text("def answer(): return 42", encoding="utf-8")
+    split_manifest = tmp_path / "splits.json"
+    split_manifest.write_text(json.dumps({
+        "train": [str(train)],
+        "validation": [str(validation)],
+        "test": [str(test)],
+    }), encoding="utf-8")
+
+    output = tmp_path / "processed"
+    summary = prepare_token_datasets(
+        split_manifest, tokenizer, output, sequence_length=4
+    )
+
+    assert set(summary) == {"train", "validation", "test"}
+    for name in ("train", "validation", "test"):
+        assert (output / f"{name}.bin").is_file()
+        assert summary[name]["tokens"] > 0
+    saved = json.loads((output / "dataset-manifest.json").read_text())
+    assert saved["sequence_length"] == 4
+    assert saved["tokenizer_vocab_size"] == tokenizer.vocab_size
+    assert saved["partitions"] == summary
+
+
+def test_prepare_token_datasets_prevents_cross_split_duplicate_leakage(
+    tokenizer: PugTokenizer, tmp_path: Path
+) -> None:
+    import json
+    from pug.data import prepare_token_datasets
+
+    train = tmp_path / "train"
+    validation = tmp_path / "validation"
+    test = tmp_path / "test"
+    for root in (train, validation, test):
+        root.mkdir()
+    shared_source = "int shared_function() { return 7; }"
+    (train / "copy.cpp").write_text(shared_source, encoding="utf-8")
+    (validation / "copy.cpp").write_text(shared_source, encoding="utf-8")
+    (test / "unique.py").write_text("print('test-only')", encoding="utf-8")
+    manifest = tmp_path / "splits.json"
+    manifest.write_text(json.dumps({
+        "train": [str(train)],
+        "validation": [str(validation)],
+        "test": [str(test)],
+    }), encoding="utf-8")
+
+    summary = prepare_token_datasets(manifest, tokenizer, tmp_path / "out", sequence_length=4)
+
+    assert summary["train"]["files"] == 1
+    assert summary["validation"]["files"] == 0
+    assert summary["validation"]["tokens"] == 0
+    assert summary["test"]["files"] == 1
+
+
+def test_prepare_token_datasets_rejects_overlapping_repositories(
+    tokenizer: PugTokenizer, tmp_path: Path
+) -> None:
+    import json
+    from pug.data import prepare_token_datasets
+
+    repository = tmp_path / "same"
+    repository.mkdir()
+    manifest = tmp_path / "splits.json"
+    manifest.write_text(json.dumps({
+        "train": [str(repository)],
+        "validation": [str(repository)],
+        "test": [],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="appears in both"):
+        prepare_token_datasets(manifest, tokenizer, tmp_path / "out", sequence_length=4)
+
+
+def test_prepare_token_datasets_rejects_invalid_manifest(
+    tokenizer: PugTokenizer, tmp_path: Path
+) -> None:
+    from pug.data import prepare_token_datasets
+
+    manifest = tmp_path / "splits.json"
+    manifest.write_text('{"train": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly train"):
+        prepare_token_datasets(manifest, tokenizer, tmp_path / "out", sequence_length=4)
+
+
+
+def test_prepare_token_datasets_rejects_nested_roots_across_partitions(
+    tokenizer: PugTokenizer, tmp_path: Path
+) -> None:
+    import json
+    from pug.data import prepare_token_datasets
+
+    parent = tmp_path / "repositories"
+    child = parent / "nested-repository"
+    child.mkdir(parents=True)
+    manifest = tmp_path / "splits.json"
+    manifest.write_text(json.dumps({
+        "train": [str(parent)],
+        "validation": [str(child)],
+        "test": [],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="overlaps"):
+        prepare_token_datasets(manifest, tokenizer, tmp_path / "out", sequence_length=4)

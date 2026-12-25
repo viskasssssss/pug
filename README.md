@@ -91,25 +91,21 @@ one repository remains in training.
 
 Use the manifest to build separate token files with the same tokenizer.
 Train the tokenizer on training repositories only; do not train it on
-validation or test source code.
+validation or test source code. Then prepare all three partitions:
 
-```python
-import json
-from pathlib import Path
-
-from pug import PugTokenizer
-from pug.data import build_token_dataset, iter_code_files
-
-manifest = json.loads(Path("data/splits.json").read_text())
-tokenizer = PugTokenizer.from_file("artifacts/tokenizer.json")
-for split_name, repositories in manifest.items():
-    files = list(iter_code_files(repositories))
-    dataset = build_token_dataset(
-        files, tokenizer, f"data/processed/{split_name}.bin",
-        sequence_length=1024,
-    )
-    print(split_name, len(dataset), "blocks")
+```bash
+pug prepare \
+  --split-manifest data/splits.json \
+  --tokenizer artifacts/tokenizer.json \
+  --output-dir data/processed \
+  --sequence-length 1024
 ```
+
+This creates `train.bin`, `validation.bin`, `test.bin`, and a
+`dataset-manifest.json` with repository, unique-file, token, and block counts.
+Exact duplicate files are assigned to the earliest partition
+(train -> validation -> test), so identical files cannot leak across splits.
+The source split manifest is validated for overlapping repository roots.
 
 ## Training the tokenizer
 
@@ -270,24 +266,10 @@ FP16 requires CUDA. CPU training remains available with `mixed_precision: none`.
 
 ## Preparing a token dataset
 
-The data pipeline discovers supported source files, skips common generated or
-vendor directories, ignores binary/non-UTF-8 files, and packs token IDs into a
-memory-mapped `uint16` stream. Each source file receives an EOS boundary.
-
-```python
-from pug import PugTokenizer
-from pug.data import build_token_dataset, iter_code_files
-
-files = list(iter_code_files("data/raw"))
-tokenizer = PugTokenizer.from_file("artifacts/tokenizer.json")
-dataset = build_token_dataset(
-    files,
-    tokenizer,
-    "data/processed/train.bin",
-    sequence_length=1024,
-)
-print(f"{len(dataset)} training blocks")
-```
+The preparation command discovers supported source files, skips common
+generated/vendor directories, ignores binary and non-UTF-8 files, removes
+exact-content duplicates across partitions, and packs token IDs into three
+memory-mapped `uint16` streams. Each source file receives an EOS boundary.
 
 `TokenBlockDataset` returns `(input_ids, target_ids)` tensors for causal
 next-token prediction. The target sequence is the input sequence shifted by one.

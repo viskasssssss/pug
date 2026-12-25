@@ -126,6 +126,16 @@ def _build_parser() -> argparse.ArgumentParser:
     tokenizer_parser.add_argument("--max-file-size", type=int, default=1_000_000)
     tokenizer_parser.add_argument("--no-progress", action="store_true")
 
+    prepare_parser = subparsers.add_parser(
+        "prepare", help="Build train/validation/test token datasets from a split manifest"
+    )
+    prepare_parser.add_argument("--split-manifest", default="data/splits.json")
+    prepare_parser.add_argument("--tokenizer", required=True, help="Trained tokenizer JSON file")
+    prepare_parser.add_argument("--output-dir", default="data/processed")
+    prepare_parser.add_argument("--sequence-length", type=int, default=1024)
+    prepare_parser.add_argument("--min-characters", type=int, default=1)
+    prepare_parser.add_argument("--max-file-size", type=int, default=1_000_000)
+
     info_parser = subparsers.add_parser("info", help="Show model and checkpoint information")
     info_parser.add_argument("--model-config", default="configs/pug_15m.yaml")
     info_parser.add_argument("--checkpoint", help="Optional checkpoint to inspect")
@@ -317,6 +327,34 @@ def _train_tokenizer(args: argparse.Namespace) -> int:
     return 0
 
 
+def _prepare(args: argparse.Namespace) -> int:
+    from pug.data import prepare_token_datasets
+
+    if args.sequence_length <= 0:
+        raise ValueError("--sequence-length must be greater than zero")
+    if args.min_characters < 0:
+        raise ValueError("--min-characters must not be negative")
+    if args.max_file_size <= 0:
+        raise ValueError("--max-file-size must be greater than zero")
+    tokenizer = PugTokenizer.from_file(args.tokenizer)
+    summary = prepare_token_datasets(
+        args.split_manifest,
+        tokenizer,
+        args.output_dir,
+        sequence_length=args.sequence_length,
+        min_characters=args.min_characters,
+        max_file_size=args.max_file_size,
+    )
+    for partition, metrics in summary.items():
+        print(
+            f"{partition:>10}: {metrics['repositories']} repositories, "
+            f"{metrics['files']} unique files, {metrics['tokens']:,} tokens, "
+            f"{metrics['blocks']:,} blocks"
+        )
+    print(f"Datasets: {args.output_dir}")
+    return 0
+
+
 def _info(args: argparse.Namespace) -> int:
     config = ModelConfig.from_yaml(args.model_config)
     print(f"Model: {config.name}")
@@ -356,6 +394,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _collect(args)
         if args.command == "tokenizer-train":
             return _train_tokenizer(args)
+        if args.command == "prepare":
+            return _prepare(args)
         if args.command == "info":
             return _info(args)
     except (OSError, RuntimeError, ValueError) as error:

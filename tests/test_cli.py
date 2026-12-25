@@ -23,9 +23,10 @@ def test_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert "evaluate" in output
     assert "collect" in output
     assert "tokenizer-train" in output
+    assert "prepare" in output
 
 
-@pytest.mark.parametrize("command", ["train", "generate", "split", "evaluate", "collect", "tokenizer-train", "info"])
+@pytest.mark.parametrize("command", ["train", "generate", "split", "evaluate", "collect", "tokenizer-train", "prepare", "info"])
 def test_cli_subcommand_help(command: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main([command, "--help"])

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
-from pathlib import Path
+from collections.abc import Iterable, Iterator
 import hashlib
+import json
 import os
+from pathlib import Path
+import tempfile
 
 import numpy as np
 import torch
@@ -79,9 +81,10 @@ def iter_code_files(
         yield path
 
 
-def iter_unique_code_files(paths: Iterable[str | Path]) -> Iterator[Path]:
-    """Yield the first occurrence of each distinct source file by SHA-256."""
-    seen: set[bytes] = set()
+def _iter_unique_code_files(
+    paths: Iterable[str | Path],
+    seen: set[bytes],
+) -> Iterator[Path]:
     for path_value in paths:
         path = Path(path_value)
         try:
@@ -94,6 +97,11 @@ def iter_unique_code_files(paths: Iterable[str | Path]) -> Iterator[Path]:
             continue
         seen.add(digest)
         yield path
+
+
+def iter_unique_code_files(paths: Iterable[str | Path]) -> Iterator[Path]:
+    """Yield the first occurrence of each distinct source file by SHA-256."""
+    yield from _iter_unique_code_files(paths, set())
 
 
 def iter_code_texts(
@@ -176,7 +184,7 @@ class TokenBlockDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
 
 
 def build_token_dataset(
-    paths: Sequence[str | Path],
+    paths: Iterable[str | Path],
     tokenizer: PugTokenizer,
     output_path: str | Path,
     *,
@@ -198,15 +206,140 @@ def build_token_dataset(
     destination.parent.mkdir(parents=True, exist_ok=True)
     eos_id = tokenizer.eos_token_id
 
-    with destination.open("wb") as output:
-        for text in iter_code_texts(
-            paths,
-            min_characters=min_characters,
-            max_file_size=max_file_size,
-        ):
-            token_ids = tokenizer.encode(text)
-            token_ids.append(eos_id)
-            if token_ids:
-                np.asarray(token_ids, dtype=np.uint16).tofile(output)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as output:
+            temporary_path = Path(output.name)
+            for text in iter_code_texts(
+                paths,
+                min_characters=min_characters,
+                max_file_size=max_file_size,
+            ):
+                token_ids = tokenizer.encode(text)
+                token_ids.append(eos_id)
+                if token_ids:
+                    np.asarray(token_ids, dtype=np.uint16).tofile(output)
+        os.replace(temporary_path, destination)
+    except BaseException:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
 
     return TokenBlockDataset(destination, sequence_length)
+
+
+def prepare_token_datasets(
+    split_manifest_path: str | Path,
+    tokenizer: PugTokenizer,
+    output_dir: str | Path,
+    *,
+    sequence_length: int,
+    min_characters: int = 1,
+    max_file_size: int = 1_000_000,
+) -> dict[str, dict[str, int | str]]:
+    """Build train/validation/test token files from a repository split manifest.
+
+    Exact duplicate source files are assigned to the earliest partition in
+    train -> validation -> test order, preventing cross-partition content
+    leakage. Manifest paths are interpreted relative to the current working
+    directory.
+    """
+    if sequence_length <= 0:
+        raise ValueError("sequence_length must be greater than zero")
+    if max_file_size <= 0:
+        raise ValueError("max_file_size must be greater than zero")
+
+    manifest_path = Path(split_manifest_path)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Could not read split manifest {manifest_path}: {error}") from error
+
+    partitions = ("train", "validation", "test")
+    if not isinstance(manifest, dict) or set(manifest) != set(partitions):
+        raise ValueError("Split manifest must contain exactly train, validation, and test")
+    roots_by_partition: dict[str, list[Path]] = {}
+    assigned_roots: dict[Path, str] = {}
+    for partition in partitions:
+        roots = manifest[partition]
+        if not isinstance(roots, list) or any(not isinstance(root, str) or not root for root in roots):
+            raise ValueError(f"Split manifest partition {partition!r} must be a list of paths")
+        normalized = [Path(root).resolve() for root in roots]
+        for root in normalized:
+            previous = assigned_roots.get(root)
+            if previous is not None:
+                raise ValueError(
+                    f"Repository {root} appears more than once "
+                    f"({previous!r} and {partition!r})"
+                )
+            if any(
+                previous_partition != partition
+                and (
+                    root.is_relative_to(previous_root)
+                    or previous_root.is_relative_to(root)
+                )
+                for previous_root, previous_partition in assigned_roots.items()
+            ):
+                raise ValueError(
+                    f"Repository root {root} overlaps a root in another partition"
+                )
+            assigned_roots[root] = partition
+        roots_by_partition[partition] = [Path(root) for root in roots]
+
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    seen_hashes: set[bytes] = set()
+    summary: dict[str, dict[str, int | str]] = {}
+    for partition in partitions:
+        candidates = iter_code_files(
+            roots_by_partition[partition],
+            max_file_size=max_file_size,
+        )
+        file_count = 0
+
+        def unique_paths() -> Iterator[Path]:
+            nonlocal file_count
+            for path in _iter_unique_code_files(candidates, seen_hashes):
+                file_count += 1
+                yield path
+
+        dataset = build_token_dataset(
+            unique_paths(),
+            tokenizer,
+            destination / f"{partition}.bin",
+            sequence_length=sequence_length,
+            min_characters=min_characters,
+            max_file_size=max_file_size,
+        )
+        summary[partition] = {
+            "repositories": len(roots_by_partition[partition]),
+            "files": file_count,
+            "tokens": dataset.token_count,
+            "blocks": len(dataset),
+        }
+
+    dataset_manifest = {
+        "source_manifest": str(manifest_path),
+        "sequence_length": sequence_length,
+        "tokenizer_vocab_size": tokenizer.vocab_size,
+        "partitions": summary,
+    }
+    manifest_output = destination / "dataset-manifest.json"
+    temporary_manifest = manifest_output.with_suffix(".json.tmp")
+    try:
+        temporary_manifest.write_text(
+            json.dumps(dataset_manifest, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary_manifest, manifest_output)
+    except BaseException:
+        temporary_manifest.unlink(missing_ok=True)
+        raise
+
+    return summary
