@@ -132,6 +132,35 @@ Train from a prepared token dataset:
 pug train --train-data data/processed/train.bin
 ```
 
+### Local CPU training profile
+
+For a first run on a machine without a CUDA GPU, Pug includes a conservative
+15M-parameter profile with a 256-token context, batch size 1, gradient
+accumulation, one epoch, and no mixed precision. It reduces activation memory,
+but CPU training will still be slow; start with a small corpus before attempting
+a longer run.
+
+Prepare the datasets with the same context length as the model:
+
+```bash
+pug prepare \
+  --split-manifest data/splits.json \
+  --tokenizer artifacts/tokenizer.json \
+  --output-dir data/processed-local \
+  --sequence-length 256
+
+pug train \
+  --model-config configs/pug_15m_local.yaml \
+  --training-config configs/training_local.yaml \
+  --train-data data/processed-local/train.bin \
+  --validation-data data/processed-local/validation.bin \
+  --batch-size 1 \
+  --device cpu
+```
+
+The default training batch size is 1 to avoid unexpectedly large CPU memory
+usage. Increase it explicitly only after checking available memory.
+
 Optionally provide validation data, choose a batch size/device, or resume a
 checkpoint:
 

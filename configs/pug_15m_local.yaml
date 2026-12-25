@@ -1,0 +1,14 @@
+model:
+  name: pug-15m-local
+  vocab_size: 16384
+  hidden_size: 384
+  num_layers: 4
+  num_heads: 6
+  intermediate_size: 1536
+  max_seq_len: 256
+  attention_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: true
+  normalization: rmsnorm
+  activation: swiglu
+  positional_encoding: rope

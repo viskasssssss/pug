@@ -1,0 +1,16 @@
+training:
+  epochs: 1
+  learning_rate: 0.0003
+  min_learning_rate: 0.00003
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  adam_epsilon: 0.00000001
+  warmup_steps: 10
+  gradient_accumulation_steps: 8
+  max_gradient_norm: 1.0
+  mixed_precision: none
+  log_interval: 1
+  checkpoint_interval_steps: 0
+  checkpoint_dir: checkpoints/local
+  log_dir: runs/pug-local
