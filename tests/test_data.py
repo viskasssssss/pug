@@ -209,7 +209,7 @@ def test_prepare_token_datasets_rejects_overlapping_repositories(
         "test": [],
     }), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="appears in both"):
+    with pytest.raises(ValueError, match="appears more than once"):
         prepare_token_datasets(manifest, tokenizer, tmp_path / "out", sequence_length=4)
 
 

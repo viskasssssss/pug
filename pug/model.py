@@ -53,7 +53,7 @@ class RotaryEmbedding(nn.Module):
         return cosine, sine
 
     @staticmethod
-    def apply(hidden_states: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
+    def apply_rotary(hidden_states: Tensor, cosine: Tensor, sine: Tensor) -> Tensor:
         return hidden_states * cosine + rotate_half(hidden_states) * sine
 
 
@@ -79,8 +79,8 @@ class CausalSelfAttention(nn.Module):
             tensor.transpose(1, 2) for tensor in (query, key, value)
         )
         cosine, sine = self.rotary_embedding(sequence_length, query.dtype)
-        query = self.rotary_embedding.apply(query, cosine, sine)
-        key = self.rotary_embedding.apply(key, cosine, sine)
+        query = self.rotary_embedding.apply_rotary(query, cosine, sine)
+        key = self.rotary_embedding.apply_rotary(key, cosine, sine)
         attended = F.scaled_dot_product_attention(
             query,
             key,
