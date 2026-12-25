@@ -80,8 +80,6 @@ def test_tokenizer_training_rejects_empty_train_partition(tmp_path) -> None:
 def test_train_rejects_empty_training_dataset(tmp_path, monkeypatch, capsys) -> None:
     from argparse import Namespace
 
-    import torch
-    from pug import ModelConfig
     from pug.cli import _train
 
     token_file = tmp_path / "empty.bin"

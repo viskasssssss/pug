@@ -50,9 +50,9 @@ owner/rust-project
 owner/python-project
 ```
 
-Collect only repositories whose GitHub metadata reports an explicitly
-allowlisted SPDX license. The default allowlist is permissive (MIT,
-Apache-2.0, BSD, ISC, Zlib, and a few equivalent licenses); repositories
+The repository includes a curated starter list in `data/repositories.txt`
+(6 C++, 6 Rust, and 5 Python projects). Collect only repositories whose
+GitHub metadata reports an explicitly allowlisted SPDX license. Repositories
 without a recognized license, archived/disabled repositories, and repositories
 over the size limit are skipped. The collector does not infer a license from
 repository contents. It performs shallow Git clones and writes a
@@ -73,11 +73,12 @@ does not guarantee that every file or dependency has the same license.
 ## Repository-level dataset splitting
 
 Split whole repository roots instead of individual files. This keeps files from
-the same project in exactly one partition and reduces train/test leakage:
+the same project in exactly one partition and reduces train/test leakage. With
+the starter corpus, shell-expand the collected repository directories:
 
 ```bash
 pug split \
-  --repositories data/repos/project-a data/repos/project-b data/repos/project-c \
+  --repositories data/raw/*/ \
   --validation-fraction 0.1 \
   --test-fraction 0.1 \
   --seed 42 \
@@ -110,14 +111,18 @@ The source split manifest is validated for overlapping repository roots.
 ## Training the tokenizer
 
 After splitting repositories, train the tokenizer using only the training
-repositories. Do not pass validation or test roots:
+repositories. Passing the split manifest is safest: Pug reads only its
+`train` partition, so validation and test roots cannot accidentally leak into
+tokenizer training.
 
 ```bash
 pug tokenizer-train \
-  --repositories data/raw/owner__cpp-project data/raw/owner__rust-project \
+  --split-manifest data/splits.json \
   --output artifacts/tokenizer.json \
   --vocab-size 16384
 ```
+
+You can also pass explicit training roots with `--repositories`.
 
 Files are filtered by supported source extensions, maximum size, UTF-8
 validity, and exact-content SHA-256 deduplication before BPE training. The
