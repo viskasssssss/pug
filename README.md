@@ -40,6 +40,33 @@ The current milestone establishes the project foundation and model
 configuration. Tokenization, model implementation, dataset preparation,
 training, and inference will be added incrementally.
 
+
+## Preparing a token dataset
+
+The data pipeline can discover supported source files, skip common generated or
+vendor directories, ignore binary/non-UTF-8 files, and pack token IDs into a
+memory-mapped `uint16` stream. Each source file receives an EOS boundary.
+
+```python
+from pathlib import Path
+
+from pug import PugTokenizer
+from pug.data import build_token_dataset, iter_code_files
+
+files = list(iter_code_files("data/raw"))
+tokenizer = PugTokenizer.from_file("artifacts/tokenizer.json")
+dataset = build_token_dataset(
+    files,
+    tokenizer,
+    "data/processed/train.bin",
+    sequence_length=1024,
+)
+print(f"{len(dataset)} training blocks")
+```
+
+`TokenBlockDataset` returns `(input_ids, target_ids)` tensors for causal
+next-token prediction. The target sequence is the input sequence shifted by one.
+
 ## Project principles
 
 - Implement the Transformer architecture directly in PyTorch.
