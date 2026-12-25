@@ -74,3 +74,45 @@ def test_tokenizer_training_rejects_empty_train_partition(tmp_path) -> None:
             split_manifest=str(manifest),
             repositories=None,
         ))
+
+
+
+def test_train_rejects_empty_training_dataset(tmp_path, monkeypatch, capsys) -> None:
+    from argparse import Namespace
+
+    import torch
+    from pug import ModelConfig
+    from pug.cli import _train
+
+    token_file = tmp_path / "empty.bin"
+    token_file.write_bytes(b"")
+    model_config = tmp_path / "model.yaml"
+    model_config.write_text(
+        "model:\n"
+        "  name: test\n"
+        "  vocab_size: 32\n"
+        "  hidden_size: 16\n"
+        "  num_layers: 1\n"
+        "  num_heads: 2\n"
+        "  intermediate_size: 32\n"
+        "  max_seq_len: 8\n",
+        encoding="utf-8",
+    )
+    training_config = tmp_path / "training.yaml"
+    training_config.write_text(
+        "training:\n  epochs: 1\n  log_dir: null\n",
+        encoding="utf-8",
+    )
+    args = Namespace(
+        batch_size=1,
+        num_workers=0,
+        model_config=str(model_config),
+        training_config=str(training_config),
+        train_data=str(token_file),
+        validation_data=None,
+        device="cpu",
+        resume=None,
+    )
+
+    with pytest.raises(ValueError, match="Training dataset contains no complete"):
+        _train(args)

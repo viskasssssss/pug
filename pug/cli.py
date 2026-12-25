@@ -167,6 +167,8 @@ def _train(args: argparse.Namespace) -> int:
     train_dataset = TokenBlockDataset(
         args.train_data, sequence_length=config.max_seq_len
     )
+    if len(train_dataset) == 0:
+        raise ValueError("Training dataset contains no complete sequence blocks")
     train_loader = DataLoader(
         train_dataset,
         batch_size=args.batch_size,

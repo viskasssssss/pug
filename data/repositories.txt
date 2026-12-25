@@ -1,0 +1,26 @@
+# Curated starter corpus for Pug.
+# The collector re-checks each repository's GitHub license metadata and size.
+# Default collection limit: 100 MB per repository.
+#
+# C++ (6)
+fmtlib/fmt
+catchorg/Catch2
+google/googletest
+glfw/glfw
+doctest/doctest
+jarro2783/cxxopts
+
+# Rust (6)
+tokio-rs/tokio
+serde-rs/serde
+clap-rs/clap
+nushell/nushell
+sharkdp/fd
+alacritty/alacritty
+
+# Python (5)
+pallets/flask
+fastapi/fastapi
+pytest-dev/pytest
+psf/black
+encode/httpx
