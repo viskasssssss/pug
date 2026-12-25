@@ -25,7 +25,7 @@ completion model, not an instruction-following assistant.
 The parameter estimate assumes bias-free attention and MLP projections,
 tied token embeddings, two RMSNorms per block, and one final RMSNorm.
 
-## Development
+## Installation
 
 Pug requires Python 3.12 or newer.
 
@@ -36,33 +36,65 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
-## Model usage
+Installing the package also registers the `pug` command.
+
+## CLI
+
+Train from a prepared token dataset:
+
+```bash
+pug train --train-data data/processed/train.bin
+```
+
+Optionally provide validation data, choose a batch size/device, or resume a
+checkpoint:
+
+```bash
+pug train \
+  --train-data data/processed/train.bin \
+  --validation-data data/processed/validation.bin \
+  --batch-size 4 \
+  --device cuda \
+  --resume checkpoints/latest.pt
+```
+
+Generate code from a prompt:
+
+```bash
+pug generate \
+  --checkpoint checkpoints/best.pt \
+  --tokenizer artifacts/tokenizer.json \
+  --prompt "int main() {" \
+  --max-new-tokens 128
+```
+
+Use `--greedy` for deterministic greedy decoding. Sampling options include
+`--temperature`, `--top-k`, `--top-p`, and `--repetition-penalty`.
+The `--device` option accepts `auto`, `cpu`, or `cuda`.
+
+Inspect the model configuration and checkpoint metadata:
+
+```bash
+pug info --checkpoint checkpoints/latest.pt
+```
+
+Every command accepts `--help` for its full options. Model and training
+configuration paths default to `configs/pug_15m.yaml` and
+`configs/training.yaml`.
+
+## Python API
 
 ```python
 import torch
 
-from pug import ModelConfig, PugModel
+from pug import ModelConfig, PugModel, PugTokenizer
 
-model_config = ModelConfig.from_yaml("configs/pug_15m.yaml")
-model = PugModel(model_config)
-input_ids = torch.randint(0, model_config.vocab_size, (1, 32))
-logits, loss = model(input_ids, targets=input_ids)
-print(logits.shape, loss)
-```
+config = ModelConfig.from_yaml("configs/pug_15m.yaml")
+model = PugModel(config)
+tokenizer = PugTokenizer.from_file("artifacts/tokenizer.json")
 
-The model returns `(logits, loss)`. When targets are omitted, loss is
-`None`. Inputs and targets are integer token-ID tensors with shape
-`(batch, sequence)`.
-
-## Generation
-
-Generation methods accept a batch of prompt token IDs. The returned tensor from
-`generate` includes the prompt followed by generated tokens:
-
-```python
-prompt = tokenizer.encode("int main() {").ids
+prompt = tokenizer.encode("int main() {")
 input_ids = torch.tensor([prompt], device=next(model.parameters()).device)
-
 output_ids = model.generate(
     input_ids,
     max_new_tokens=128,
@@ -72,21 +104,23 @@ output_ids = model.generate(
     repetition_penalty=1.05,
     eos_token_id=tokenizer.eos_token_id,
 )
+print(tokenizer.decode(output_ids[0].tolist(), skip_special_tokens=True))
 ```
 
-Use `generate_stream` to receive each newly generated token as a
-`(batch, 1)` tensor:
+The model returns `(logits, loss)` from `forward`. When targets are omitted,
+loss is `None`. Inputs and targets are integer token-ID tensors with shape
+`(batch, sequence)`.
 
-```python
-for next_token in model.generate_stream(input_ids, max_new_tokens=128, top_k=40):
-    print(tokenizer.decode(next_token[0].tolist()), end="", flush=True)
-```
+## Generation
 
-Both methods support temperature, top-k, nucleus (top-p) sampling,
-repetition penalty, and optional EOS stopping. The model automatically switches
-to evaluation mode during generation and restores its previous training mode
-afterward. Generation currently recomputes the full context at every step;
-KV caching is a future optimization.
+`generate` returns the prompt concatenated with generated tokens.
+`generate_stream` yields each new token as a `(batch, 1)` tensor. Both
+support temperature, top-k, nucleus (top-p) sampling, repetition penalty, and
+optional EOS stopping. Generation switches to evaluation mode and restores the
+previous training mode afterward.
+
+Generation currently recomputes the full context at every step; KV caching is
+a future optimization.
 
 ## Training
 
@@ -104,6 +138,8 @@ training:
   checkpoint_dir: checkpoints
   log_dir: runs/pug
 ```
+
+Python training API:
 
 ```python
 from torch.utils.data import DataLoader
