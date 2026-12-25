@@ -50,4 +50,4 @@ training, and inference will be added incrementally.
 
 ## License
 
-License: to be decided.
+Pug is released under the MIT License. See [LICENSE](LICENSE).
