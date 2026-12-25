@@ -43,19 +43,62 @@ import torch
 
 from pug import ModelConfig, PugModel
 
-config = ModelConfig.from_yaml("configs/pug_15m.yaml")
-model = PugModel(config)
-
-input_ids = torch.randint(0, config.vocab_size, (1, 32))
+model_config = ModelConfig.from_yaml("configs/pug_15m.yaml")
+model = PugModel(model_config)
+input_ids = torch.randint(0, model_config.vocab_size, (1, 32))
 logits, loss = model(input_ids, targets=input_ids)
-
-print(logits.shape)
-print(loss)
+print(logits.shape, loss)
 ```
 
 The model returns `(logits, loss)`. When targets are omitted, loss is
 `None`. Inputs and targets are integer token-ID tensors with shape
 `(batch, sequence)`.
+
+## Training
+
+Training settings live separately from model architecture settings:
+
+```yaml
+training:
+  epochs: 3
+  learning_rate: 0.0003
+  min_learning_rate: 0.00003
+  warmup_steps: 100
+  gradient_accumulation_steps: 1
+  max_gradient_norm: 1.0
+  mixed_precision: none
+  checkpoint_dir: checkpoints
+  log_dir: runs/pug
+```
+
+```python
+from torch.utils.data import DataLoader
+
+from pug import ModelConfig, PugModel
+from pug.data import TokenBlockDataset
+from pug.trainer import Trainer
+from pug.training_config import TrainingConfig
+
+model = PugModel(ModelConfig.from_yaml("configs/pug_15m.yaml"))
+dataset = TokenBlockDataset("data/processed/train.bin", sequence_length=1024)
+loader = DataLoader(dataset, batch_size=4, shuffle=True)
+trainer = Trainer(
+    model,
+    loader,
+    TrainingConfig.from_yaml("configs/training.yaml"),
+)
+history = trainer.train()
+```
+
+The trainer supports AdamW, linear warmup with cosine decay, gradient
+accumulation and clipping, BF16/FP16 autocast, validation, TensorBoard metrics,
+and atomic checkpoints. Checkpoints include model, optimizer, scheduler, scaler,
+training counters, and RNG state. Resume with
+`trainer.load_checkpoint("checkpoints/latest.pt")` before calling
+`trainer.train()`.
+
+Choose `mixed_precision: bf16` when the selected device supports it.
+FP16 requires CUDA. CPU training remains available with `mixed_precision: none`.
 
 ## Preparing a token dataset
 
