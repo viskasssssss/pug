@@ -79,9 +79,9 @@ the starter corpus, shell-expand the collected repository directories:
 ```bash
 pug split \
   --repositories data/raw/*/ \
-  --validation-fraction 0.1 \
-  --test-fraction 0.1 \
-  --seed 42 \
+  --validation-fraction 0.15 \
+  --test-fraction 0.15 \
+  --seed 1 \
   --output data/splits.json
 ```
 
