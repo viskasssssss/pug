@@ -184,22 +184,31 @@ class Trainer:
     def evaluate(self) -> float:
         if self.validation_dataloader is None:
             raise ValueError("No validation_dataloader was provided")
+        was_training = self.model.training
         self.model.eval()
         total_loss = 0.0
-        batch_count = 0
-        for batch in self.validation_dataloader:
-            input_ids, targets = self._move_batch(batch)
-            with self._autocast():
-                _, loss = self.model(input_ids, targets)
-            if loss is None:
-                raise RuntimeError("Model did not return a validation loss")
-            if not torch.isfinite(loss):
-                raise FloatingPointError(f"Non-finite validation loss: {loss.item()}")
-            total_loss += loss.float().item()
-            batch_count += 1
-        if batch_count == 0:
-            raise ValueError("validation_dataloader must contain at least one batch")
-        return total_loss / batch_count
+        total_tokens = 0
+        try:
+            for batch in self.validation_dataloader:
+                input_ids, targets = self._move_batch(batch)
+                with self._autocast():
+                    logits, _ = self.model(input_ids)
+                if logits.shape[:-1] != targets.shape:
+                    raise ValueError("Model logits and targets have incompatible shapes")
+                loss_sum = torch.nn.functional.cross_entropy(
+                    logits.float().reshape(-1, logits.shape[-1]),
+                    targets.reshape(-1),
+                    reduction="sum",
+                )
+                if not torch.isfinite(loss_sum):
+                    raise FloatingPointError(f"Non-finite validation loss: {loss_sum.item()}")
+                total_loss += loss_sum.item()
+                total_tokens += targets.numel()
+        finally:
+            self.model.train(was_training)
+        if total_tokens == 0:
+            raise ValueError("validation_dataloader must contain at least one target token")
+        return total_loss / total_tokens
 
     def train(self) -> list[dict[str, float]]:
         history: list[dict[str, float]] = []

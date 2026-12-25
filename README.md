@@ -38,6 +38,47 @@ pytest
 
 Installing the package also registers the `pug` command.
 
+## Repository-level dataset splitting
+
+Split whole repository roots instead of individual files. This keeps files from
+the same project in exactly one partition and reduces train/test leakage:
+
+```bash
+pug split \
+  --repositories data/repos/project-a data/repos/project-b data/repos/project-c \
+  --validation-fraction 0.1 \
+  --test-fraction 0.1 \
+  --seed 42 \
+  --output data/splits.json
+```
+
+The JSON manifest records repository roots assigned to `train`,
+`validation`, and `test`. Splitting is deterministic for the same inputs and
+seed. With very small corpora, a requested partition may be empty so at least
+one repository remains in training.
+
+Use the manifest to build separate token files with the same tokenizer.
+Train the tokenizer on training repositories only; do not train it on
+validation or test source code.
+
+```python
+import json
+from pathlib import Path
+
+from pug import PugTokenizer
+from pug.data import build_token_dataset, iter_code_files
+
+manifest = json.loads(Path("data/splits.json").read_text())
+tokenizer = PugTokenizer.from_file("artifacts/tokenizer.json")
+for split_name, repositories in manifest.items():
+    files = list(iter_code_files(repositories))
+    dataset = build_token_dataset(
+        files, tokenizer, f"data/processed/{split_name}.bin",
+        sequence_length=1024,
+    )
+    print(split_name, len(dataset), "blocks")
+```
+
 ## CLI
 
 Train from a prepared token dataset:
@@ -71,6 +112,14 @@ pug generate \
 Use `--greedy` for deterministic greedy decoding. Sampling options include
 `--temperature`, `--top-k`, `--top-p`, and `--repetition-penalty`.
 The `--device` option accepts `auto`, `cpu`, or `cuda`.
+
+Evaluate a checkpoint on a held-out token dataset:
+
+```bash
+pug evaluate --checkpoint checkpoints/best.pt --data data/processed/test.bin
+```
+
+Evaluation reports token-weighted cross-entropy loss, perplexity, and token count.
 
 Inspect the model configuration and checkpoint metadata:
 
@@ -193,6 +242,18 @@ print(f"{len(dataset)} training blocks")
 
 `TokenBlockDataset` returns `(input_ids, target_ids)` tensors for causal
 next-token prediction. The target sequence is the input sequence shifted by one.
+
+## Evaluation API
+
+```python
+from pug.evaluation import evaluate_model
+
+metrics = evaluate_model(model, test_loader, device="cpu")
+print(metrics["loss"], metrics["perplexity"], metrics["tokens"])
+```
+
+Evaluation weights every target token equally, including a smaller final batch,
+and restores the model's previous train/eval mode.
 
 ## Project principles
 

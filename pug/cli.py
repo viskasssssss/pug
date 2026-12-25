@@ -88,6 +88,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_device_argument(generate_parser)
 
+    split_parser = subparsers.add_parser("split", help="Split repository roots into train/validation/test sets")
+    split_parser.add_argument("--repositories", nargs="+", required=True)
+    split_parser.add_argument("--output", default="data/splits.json")
+    split_parser.add_argument("--validation-fraction", type=float, default=0.1)
+    split_parser.add_argument("--test-fraction", type=float, default=0.1)
+    split_parser.add_argument("--seed", type=int, default=42)
+
+    evaluate_parser = subparsers.add_parser("evaluate", help="Evaluate a checkpoint on a token dataset")
+    evaluate_parser.add_argument("--model-config", default="configs/pug_15m.yaml")
+    evaluate_parser.add_argument("--checkpoint", required=True)
+    evaluate_parser.add_argument("--data", required=True)
+    evaluate_parser.add_argument("--batch-size", type=int, default=4)
+    evaluate_parser.add_argument("--num-workers", type=int, default=0)
+    _add_device_argument(evaluate_parser)
+
     info_parser = subparsers.add_parser("info", help="Show model and checkpoint information")
     info_parser.add_argument("--model-config", default="configs/pug_15m.yaml")
     info_parser.add_argument("--checkpoint", help="Optional checkpoint to inspect")
@@ -195,6 +210,45 @@ def _generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split(args: argparse.Namespace) -> int:
+    from pug.splitting import split_repositories
+
+    result = split_repositories(
+        args.repositories,
+        validation_fraction=args.validation_fraction,
+        test_fraction=args.test_fraction,
+        seed=args.seed,
+    )
+    result.save(args.output)
+    print(f"Train: {len(result.train)} repositories")
+    print(f"Validation: {len(result.validation)} repositories")
+    print(f"Test: {len(result.test)} repositories")
+    print(f"Manifest: {args.output}")
+    return 0
+
+
+def _evaluate(args: argparse.Namespace) -> int:
+    from pug.data import TokenBlockDataset
+    from pug.evaluation import evaluate_model
+
+    if args.batch_size <= 0:
+        raise ValueError("--batch-size must be greater than zero")
+    if args.num_workers < 0:
+        raise ValueError("--num-workers must not be negative")
+    device = _resolve_device(args.device)
+    config, model, _ = _load_model(args.model_config, args.checkpoint, device)
+    dataset = TokenBlockDataset(args.data, sequence_length=config.max_seq_len)
+    loader = DataLoader(
+        dataset, batch_size=args.batch_size, shuffle=False,
+        num_workers=args.num_workers, pin_memory=device.type == "cuda",
+    )
+    metrics = evaluate_model(model, loader, device=device)
+    print(f"Loss: {metrics['loss']:.6f}")
+    print(f"Perplexity: {metrics['perplexity']:.4f}")
+    print(f"Tokens: {metrics['tokens']:,}")
+    return 0
+
+
 def _info(args: argparse.Namespace) -> int:
     config = ModelConfig.from_yaml(args.model_config)
     print(f"Model: {config.name}")
@@ -226,6 +280,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _train(args)
         if args.command == "generate":
             return _generate(args)
+        if args.command == "split":
+            return _split(args)
+        if args.command == "evaluate":
+            return _evaluate(args)
         if args.command == "info":
             return _info(args)
     except (OSError, RuntimeError, ValueError) as error:
