@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
@@ -168,3 +170,170 @@ class PugModel(nn.Module):
                 logits.reshape(-1, self.config.vocab_size), targets.reshape(-1)
             )
         return logits, loss
+
+    @staticmethod
+    def _validate_generation_options(
+        max_new_tokens: int,
+        temperature: float,
+        top_k: int | None,
+        top_p: float,
+        repetition_penalty: float,
+    ) -> None:
+        if max_new_tokens < 0:
+            raise ValueError("max_new_tokens must not be negative")
+        if temperature <= 0:
+            raise ValueError("temperature must be greater than zero")
+        if top_k is not None and top_k <= 0:
+            raise ValueError("top_k must be greater than zero or None")
+        if not 0.0 < top_p <= 1.0:
+            raise ValueError("top_p must be in the range (0, 1]")
+        if repetition_penalty <= 0:
+            raise ValueError("repetition_penalty must be greater than zero")
+
+    @staticmethod
+    def _sample_next_token(
+        logits: Tensor,
+        generated: Tensor,
+        *,
+        temperature: float,
+        top_k: int | None,
+        top_p: float,
+        repetition_penalty: float,
+        generator: torch.Generator | None,
+    ) -> Tensor:
+        logits = logits.float().clone()
+
+        if repetition_penalty != 1.0:
+            for batch_index in range(generated.shape[0]):
+                token_ids = generated[batch_index].unique()
+                token_logits = logits[batch_index, token_ids]
+                logits[batch_index, token_ids] = torch.where(
+                    token_logits < 0,
+                    token_logits * repetition_penalty,
+                    token_logits / repetition_penalty,
+                )
+
+        logits = logits / temperature
+
+        if top_k is not None:
+            count = min(top_k, logits.shape[-1])
+            threshold = torch.topk(logits, count, dim=-1).values[..., -1, None]
+            logits = logits.masked_fill(logits < threshold, float("-inf"))
+
+        if top_p < 1.0:
+            sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+            cumulative_probs = torch.softmax(sorted_logits, dim=-1).cumsum(dim=-1)
+            sorted_remove = cumulative_probs - torch.softmax(
+                sorted_logits, dim=-1
+            ) >= top_p
+            sorted_logits = sorted_logits.masked_fill(sorted_remove, float("-inf"))
+            filtered_logits = torch.full_like(logits, float("-inf"))
+            logits = filtered_logits.scatter(1, sorted_indices, sorted_logits)
+
+        probabilities = torch.softmax(logits, dim=-1)
+        return torch.multinomial(probabilities, num_samples=1, generator=generator)
+
+    @torch.inference_mode()
+    def generate(
+        self,
+        input_ids: Tensor,
+        max_new_tokens: int = 100,
+        *,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float = 1.0,
+        repetition_penalty: float = 1.0,
+        eos_token_id: int | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Generate token IDs and return the prompt concatenated with new tokens."""
+        self._validate_generation_options(
+            max_new_tokens, temperature, top_k, top_p, repetition_penalty
+        )
+        if input_ids.ndim != 2 or input_ids.shape[1] == 0:
+            raise ValueError("input_ids must be a non-empty (batch, sequence) tensor")
+        if input_ids.shape[1] > self.config.max_seq_len:
+            raise ValueError("prompt length exceeds max_seq_len")
+        if input_ids.device != next(self.parameters()).device:
+            raise ValueError("input_ids and model must be on the same device")
+
+        was_training = self.training
+        self.eval()
+        generated = input_ids.clone()
+        finished = torch.zeros(input_ids.shape[0], dtype=torch.bool, device=input_ids.device)
+        try:
+            for _ in range(max_new_tokens):
+                context = generated[:, -self.config.max_seq_len :]
+                logits, _ = self(context)
+                next_token = self._sample_next_token(
+                    logits[:, -1, :],
+                    generated,
+                    temperature=temperature,
+                    top_k=top_k,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    generator=generator,
+                )
+                if eos_token_id is not None:
+                    eos_fill = torch.full_like(next_token, eos_token_id)
+                    next_token = torch.where(finished[:, None], eos_fill, next_token)
+                    finished |= next_token.squeeze(1).eq(eos_token_id)
+                generated = torch.cat((generated, next_token), dim=1)
+                if eos_token_id is not None and bool(finished.all()):
+                    break
+        finally:
+            self.train(was_training)
+        return generated
+
+    @torch.inference_mode()
+    def generate_stream(
+        self,
+        input_ids: Tensor,
+        max_new_tokens: int = 100,
+        *,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float = 1.0,
+        repetition_penalty: float = 1.0,
+        eos_token_id: int | None = None,
+        generator: torch.Generator | None = None,
+    ) -> Generator[Tensor, None, None]:
+        """Yield each newly generated token as a (batch, 1) tensor."""
+        self._validate_generation_options(
+            max_new_tokens, temperature, top_k, top_p, repetition_penalty
+        )
+        if input_ids.ndim != 2 or input_ids.shape[1] == 0:
+            raise ValueError("input_ids must be a non-empty (batch, sequence) tensor")
+        if input_ids.shape[1] > self.config.max_seq_len:
+            raise ValueError("prompt length exceeds max_seq_len")
+        if input_ids.device != next(self.parameters()).device:
+            raise ValueError("input_ids and model must be on the same device")
+
+        was_training = self.training
+        self.eval()
+        generated = input_ids.clone()
+        finished = torch.zeros(input_ids.shape[0], dtype=torch.bool, device=input_ids.device)
+        try:
+            for _ in range(max_new_tokens):
+                context = generated[:, -self.config.max_seq_len :]
+                logits, _ = self(context)
+                next_token = self._sample_next_token(
+                    logits[:, -1, :],
+                    generated,
+                    temperature=temperature,
+                    top_k=top_k,
+                    top_p=top_p,
+                    repetition_penalty=repetition_penalty,
+                    generator=generator,
+                )
+                if eos_token_id is not None:
+                    next_token = torch.where(
+                        finished[:, None], torch.full_like(next_token, eos_token_id), next_token
+                    )
+                    finished |= next_token.squeeze(1).eq(eos_token_id)
+                generated = torch.cat((generated, next_token), dim=1)
+                yield next_token
+                if eos_token_id is not None and bool(finished.all()):
+                    break
+        finally:
+            self.train(was_training)

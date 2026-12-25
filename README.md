@@ -54,6 +54,40 @@ The model returns `(logits, loss)`. When targets are omitted, loss is
 `None`. Inputs and targets are integer token-ID tensors with shape
 `(batch, sequence)`.
 
+## Generation
+
+Generation methods accept a batch of prompt token IDs. The returned tensor from
+`generate` includes the prompt followed by generated tokens:
+
+```python
+prompt = tokenizer.encode("int main() {").ids
+input_ids = torch.tensor([prompt], device=next(model.parameters()).device)
+
+output_ids = model.generate(
+    input_ids,
+    max_new_tokens=128,
+    temperature=0.8,
+    top_k=40,
+    top_p=0.95,
+    repetition_penalty=1.05,
+    eos_token_id=tokenizer.eos_token_id,
+)
+```
+
+Use `generate_stream` to receive each newly generated token as a
+`(batch, 1)` tensor:
+
+```python
+for next_token in model.generate_stream(input_ids, max_new_tokens=128, top_k=40):
+    print(tokenizer.decode(next_token[0].tolist()), end="", flush=True)
+```
+
+Both methods support temperature, top-k, nucleus (top-p) sampling,
+repetition penalty, and optional EOS stopping. The model automatically switches
+to evaluation mode during generation and restores its previous training mode
+afterward. Generation currently recomputes the full context at every step;
+KV caching is a future optimization.
+
 ## Training
 
 Training settings live separately from model architecture settings:
