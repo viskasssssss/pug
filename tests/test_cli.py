@@ -32,3 +32,45 @@ def test_cli_subcommand_help(command: str, capsys: pytest.CaptureFixture[str]) -
         main([command, "--help"])
     assert error.value.code == 0
     assert capsys.readouterr().out
+
+
+
+def test_tokenizer_training_uses_only_train_partition(tmp_path) -> None:
+    import json
+    from argparse import Namespace
+
+    from pug.cli import _tokenizer_training_repositories
+
+    manifest = tmp_path / "splits.json"
+    manifest.write_text(json.dumps({
+        "train": ["data/train-a", "data/train-b"],
+        "validation": ["data/validation"],
+        "test": ["data/test"],
+    }), encoding="utf-8")
+
+    repositories = _tokenizer_training_repositories(Namespace(
+        split_manifest=str(manifest),
+        repositories=None,
+    ))
+
+    assert repositories == ["data/train-a", "data/train-b"]
+
+
+def test_tokenizer_training_rejects_empty_train_partition(tmp_path) -> None:
+    import json
+    from argparse import Namespace
+
+    from pug.cli import _tokenizer_training_repositories
+
+    manifest = tmp_path / "splits.json"
+    manifest.write_text(json.dumps({
+        "train": [],
+        "validation": ["data/validation"],
+        "test": ["data/test"],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="train partition is empty"):
+        _tokenizer_training_repositories(Namespace(
+            split_manifest=str(manifest),
+            repositories=None,
+        ))

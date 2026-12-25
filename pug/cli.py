@@ -64,7 +64,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     train_parser.add_argument("--train-data", required=True, help="Training token file")
     train_parser.add_argument("--validation-data", help="Optional validation token file")
-    train_parser.add_argument("--batch-size", type=int, default=4)
+    train_parser.add_argument(
+        "--batch-size", type=int, default=1,
+        help="Batch size (default: 1 to keep CPU and low-memory runs manageable)",
+    )
     train_parser.add_argument("--num-workers", type=int, default=0)
     train_parser.add_argument("--resume", help="Checkpoint to resume from")
     _add_device_argument(train_parser)
@@ -118,8 +121,13 @@ def _build_parser() -> argparse.ArgumentParser:
     tokenizer_parser = subparsers.add_parser(
         "tokenizer-train", help="Train the byte-level BPE tokenizer"
     )
-    tokenizer_parser.add_argument("--repositories", nargs="+", required=True,
-                                  help="Training repository roots only")
+    tokenizer_sources = tokenizer_parser.add_mutually_exclusive_group(required=True)
+    tokenizer_sources.add_argument(
+        "--repositories", nargs="+", help="Training repository roots only"
+    )
+    tokenizer_sources.add_argument(
+        "--split-manifest", help="Split manifest; only its train partition is used"
+    )
     tokenizer_parser.add_argument("--output", default="artifacts/tokenizer.json")
     tokenizer_parser.add_argument("--vocab-size", type=int, default=16384)
     tokenizer_parser.add_argument("--min-frequency", type=int, default=2)
@@ -172,6 +180,8 @@ def _train(args: argparse.Namespace) -> int:
         validation_dataset = TokenBlockDataset(
             args.validation_data, sequence_length=config.max_seq_len
         )
+        if len(validation_dataset) == 0:
+            raise ValueError("Validation dataset contains no complete sequence blocks")
         validation_loader = DataLoader(
             validation_dataset,
             batch_size=args.batch_size,
@@ -308,13 +318,48 @@ def _collect(args: argparse.Namespace) -> int:
     return 1 if any(result.status == "error" for result in results) else 0
 
 
+def _tokenizer_training_repositories(args: argparse.Namespace) -> list[str]:
+    """Resolve tokenizer inputs, restricting split-manifest mode to train roots."""
+    if args.split_manifest:
+        import json
+
+        manifest_path = Path(args.split_manifest)
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(
+                f"Could not read split manifest {manifest_path}: {error}"
+            ) from error
+        if not isinstance(manifest, dict) or set(manifest) != {
+            "train", "validation", "test"
+        }:
+            raise ValueError(
+                "Split manifest must contain exactly train, validation, and test"
+            )
+        repositories = manifest["train"]
+        if (
+            not isinstance(repositories, list)
+            or any(not isinstance(root, str) or not root for root in repositories)
+        ):
+            raise ValueError("Split manifest train partition must be a list of paths")
+        if not repositories:
+            raise ValueError("Split manifest train partition is empty")
+        return repositories
+
+    repositories = args.repositories
+    if not repositories:
+        raise ValueError("At least one training repository is required")
+    return repositories
+
+
 def _train_tokenizer(args: argparse.Namespace) -> int:
     from pug.data import iter_code_files, iter_code_texts, iter_unique_code_files
 
     if args.max_file_size <= 0:
         raise ValueError("--max-file-size must be greater than zero")
+    repositories = _tokenizer_training_repositories(args)
     paths = iter_unique_code_files(iter_code_files(
-        args.repositories, max_file_size=args.max_file_size
+        repositories, max_file_size=args.max_file_size
     ))
     texts = iter_code_texts(paths, max_file_size=args.max_file_size)
     tokenizer = PugTokenizer.train_from_iterator(
