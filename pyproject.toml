@@ -22,9 +22,6 @@ dev = [
     "ruff>=0.9",
 ]
 
-[project.scripts]
-pug = "pug.cli:main"
-
 [tool.setuptools.packages.find]
 include = ["pug*"]
 
